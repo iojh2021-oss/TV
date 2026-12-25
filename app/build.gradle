@@ -1,0 +1,35 @@
+plugins { id "com.android.application" }
+
+android {
+    namespace "io.github.iojh2021.tvguide"
+    compileSdk 35
+    defaultConfig {
+        applicationId "io.github.iojh2021.tvguide"
+        minSdk 24
+        targetSdk 35
+        versionCode 8
+        versionName "7.0"
+    }
+    // A fixed key, so each new build installs over the previous one and keeps favourites.
+    signingConfigs {
+        debug {
+            storeFile file("tv.keystore")
+            storePassword "android"
+            keyAlias "tv"
+            keyPassword "android"
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    def media3 = "1.10.1"
+    implementation "androidx.media3:media3-exoplayer:$media3"
+    implementation "androidx.media3:media3-exoplayer-hls:$media3"
+    implementation "androidx.media3:media3-exoplayer-dash:$media3"
+    implementation "androidx.media3:media3-exoplayer-smoothstreaming:$media3"
+    implementation "androidx.media3:media3-ui:$media3"
+}

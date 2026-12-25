@@ -1,10 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="io.github.iojh2021.tvguide" android:versionCode="7" android:versionName="6.0">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
   <uses-permission android:name="android.permission.INTERNET"/>
-  <application android:label="TV Guide" android:icon="@drawable/icon" android:supportsRtl="true" android:extractNativeLibs="true"
-      android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+  <!-- Many live streams are still plain http. -->
+  <application android:label="TV Guide" android:icon="@drawable/icon" android:supportsRtl="true"
+      android:usesCleartextTraffic="true"
+      android:theme="@android:style/Theme.Material.NoActionBar">
     <activity android:name=".MainActivity" android:exported="true"
+        android:supportsPictureInPicture="true"
+        android:windowSoftInputMode="adjustResize"
         android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode">
       <intent-filter>
         <action android:name="android.intent.action.MAIN"/>
