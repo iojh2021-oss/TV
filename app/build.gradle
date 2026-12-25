@@ -2,7 +2,7 @@ plugins { id "com.android.application" }
 
 android {
     namespace "io.github.iojh2021.tvguide"
-    compileSdk 35
+    compileSdk 36
     defaultConfig {
         applicationId "io.github.iojh2021.tvguide"
         minSdk 24
