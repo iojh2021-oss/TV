@@ -10,6 +10,7 @@ import android.graphics.Insets;
 import android.net.Uri;
 import android.os.*;
 import android.text.*;
+import android.util.Base64;
 import android.util.Rational;
 import android.view.*;
 import android.webkit.*;
@@ -49,6 +50,12 @@ public class MainActivity extends Activity {
         {"fas.m3u", "ایرانی و فارسی", BASE + "languages/fas.m3u"},
         {"us.m3u", "آمریکا (سراسری و محلی)", BASE + "countries/us.m3u"},
         {"news.m3u", "خبر جهان", BASE + "categories/news.m3u"},
+        {"cn.m3u", "چین", BASE + "countries/cn.m3u"},
+        {"jp.m3u", "ژاپن", BASE + "countries/jp.m3u"},
+        {"tr.m3u", "ترکیه", BASE + "countries/tr.m3u"},
+        {"ru.m3u", "روسیه", BASE + "countries/ru.m3u"},
+        /* A second, hand-picked public list; the category of each entry is its country. */
+        {"freetv.m3u", "منبع دوم (Free-TV)", "https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8"},
     };
 
     static final class Ch {
@@ -294,7 +301,7 @@ public class MainActivity extends Activity {
     void playStream(M3u.Entry s) {
         triedHls = false;
         String host = Uri.parse(s.url).getHost();
-        if (host != null && (host.endsWith("youtube.com") || host.equals("youtu.be"))) {
+        if (host != null && (host.endsWith("youtube.com") || host.equals("youtu.be") || host.endsWith("twitch.tv"))) {
             ui.removeCallbacks(timeout);
             playing = null;
             player.stop();
@@ -399,6 +406,11 @@ public class MainActivity extends Activity {
         s.setUseWideViewPort(true);
         s.setLoadWithOverviewMode(true);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
+        // Pages get no access to files, other apps' data or the location.
+        s.setAllowFileAccess(false);
+        s.setAllowContentAccess(false);
+        s.setGeolocationEnabled(false);
+        if (Build.VERSION.SDK_INT >= 26) s.setSafeBrowsingEnabled(true);
         webAgent = s.getUserAgentString();
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true);
         web.setWebViewClient(new WebViewClient() {
@@ -523,7 +535,7 @@ public class MainActivity extends Activity {
 
     void load(boolean force) {
         info.setText("در حال دریافت لیست کانال‌ها…");
-        final String custom = prefs.getString("custom", "");
+        final String custom = custom();
         io.execute(() -> {
             build(cached(custom), custom); // show saved lists at once
             boolean changed = false;
@@ -536,6 +548,7 @@ public class MainActivity extends Activity {
                 if (!force && f.exists() && System.currentTimeMillis() - f.lastModified() < REFRESH_MS) continue;
                 try {
                     byte[] d = download(s[2]);
+                    if (s[1].equals(MINE)) d = Vault.seal(d); // provider links can hold a password
                     try (OutputStream out = openFileOutput(s[0], MODE_PRIVATE)) { out.write(d); }
                     changed = true;
                 } catch (IOException e) { failed++; log("get " + s[0] + " " + e.getMessage()); }
@@ -569,7 +582,12 @@ public class MainActivity extends Activity {
 
     void addFile(List<Source> out, String file, String section) {
         try (InputStream in = openFileInput(file)) {
-            out.add(new Source(section, new String(read(in), StandardCharsets.UTF_8)));
+            byte[] d = read(in);
+            if (Vault.sealed(d)) d = Vault.open(d);
+            else if (section.equals(MINE)) { // saved by an older version: encrypt it now
+                try (OutputStream o = openFileOutput(file, MODE_PRIVATE)) { o.write(Vault.seal(d)); }
+            }
+            out.add(new Source(section, new String(d, StandardCharsets.UTF_8)));
         } catch (FileNotFoundException ignored) {
         } catch (IOException e) { log("read " + e.getMessage()); }
     }
@@ -720,7 +738,9 @@ public class MainActivity extends Activity {
                 case 4:
                     new AlertDialog.Builder(this).setMessage("همه لینک‌ها و فایل‌هایی که اضافه کرده‌اید حذف شوند؟")
                             .setPositiveButton("حذف", (d, w) -> {
-                                prefs.edit().remove("custom").apply();
+                                for (String[] c : customLines(custom()))
+                                    if (c[0].equals("list")) deleteFile(cacheName(c[2]));
+                                prefs.edit().remove("custom").remove("custom_enc").apply();
                                 deleteFile("list.m3u");
                                 load(false);
                             }).setNegativeButton("لغو", null).show();
@@ -748,9 +768,11 @@ public class MainActivity extends Activity {
                     if (!u.matches("https?://\\S+")) { toast("لینک باید با http یا https شروع شود"); return; }
                     if (n.isEmpty()) n = String.valueOf(Uri.parse(u).getHost());
                     String path = String.valueOf(Uri.parse(u).getPath()).toLowerCase(Locale.ROOT);
-                    String type = path.endsWith(".m3u") ? "list"
+                    // Providers often give subscribers a list address like get.php?...&type=m3u_plus
+                    boolean providerList = path.endsWith("get.php") && u.contains("type=m3u");
+                    String type = path.endsWith(".m3u") || providerList ? "list"
                             : path.matches(".*\\.(m3u8|mpd|mp4|ts)") ? "stream" : "web";
-                    prefs.edit().putString("custom", prefs.getString("custom", "") + type + "\t" + n + "\t" + u + "\n").apply();
+                    saveCustom(custom() + type + "\t" + n + "\t" + u + "\n");
                     load(false);
                 }).setNegativeButton("لغو", null).show();
     }
@@ -761,13 +783,35 @@ public class MainActivity extends Activity {
         io.execute(() -> {
             try (InputStream in = getContentResolver().openInputStream(uri)) {
                 byte[] bytes = read(in);
-                try (OutputStream out = openFileOutput("list.m3u", MODE_PRIVATE)) { out.write(bytes); }
+                try (OutputStream out = openFileOutput("list.m3u", MODE_PRIVATE)) { out.write(Vault.seal(bytes)); }
                 ui.post(() -> load(false));
             } catch (IOException e) {
                 log("import " + e.getMessage());
                 ui.post(() -> toast("خواندن فایل ناموفق بود"));
             }
         });
+    }
+
+    /* Your own links are stored encrypted. */
+    String custom() {
+        String enc = prefs.getString("custom_enc", null);
+        if (enc != null) {
+            try { return new String(Vault.open(Base64.decode(enc, Base64.NO_WRAP)), StandardCharsets.UTF_8); }
+            catch (IOException e) { log("vault " + e.getMessage()); return ""; }
+        }
+        String old = prefs.getString("custom", "");
+        if (!old.isEmpty()) saveCustom(old);
+        return old;
+    }
+
+    void saveCustom(String value) {
+        try {
+            String enc = Base64.encodeToString(Vault.seal(value.getBytes(StandardCharsets.UTF_8)), Base64.NO_WRAP);
+            prefs.edit().putString("custom_enc", enc).remove("custom").apply();
+        } catch (IOException e) {
+            log("vault " + e.getMessage());
+            toast("ذخیره امن ناموفق بود");
+        }
     }
 
     synchronized void log(String s) {
@@ -777,7 +821,7 @@ public class MainActivity extends Activity {
     }
 
     void report() {
-        String body = "TV Guide 7.0 | Android " + Build.VERSION.RELEASE + " | " + Build.MODEL
+        String body = "TV Guide 7.1 | Android " + Build.VERSION.RELEASE + " | " + Build.MODEL
                 + "\nchannels " + all.size() + "\n\n" + prefs.getString("log", "");
         TextView t = text(body, 12, Color.WHITE);
         t.setTextIsSelectable(true);
