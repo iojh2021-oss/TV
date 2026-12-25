@@ -14,8 +14,9 @@ done
 mkdir -p out/classes
 javac -source 8 -target 8 -encoding utf-8 -classpath "$PLAT/android.jar" -d out/classes src/*.java
 "$BT/d8" --lib "$PLAT/android.jar" --min-api 24 --output out $(find out/classes -name '*.class')
+"$BT/aapt2" compile --dir res -o out/res.zip
 "$BT/aapt2" link -o out/raw.apk --manifest AndroidManifest.xml -I "$PLAT/android.jar" \
-  --min-sdk-version 24 --target-sdk-version 34
+  --min-sdk-version 24 --target-sdk-version 34 out/res.zip
 (cd out && zip -qr raw.apk lib classes.dex)
 "$BT/zipalign" -f -p 4 out/raw.apk out/aligned.apk
 keytool -genkeypair -keystore out/debug.jks -storepass android -keypass android \
