@@ -797,7 +797,7 @@ public class MainActivity extends Activity {
         TextView fav = chip(actions, c.fav ? "★ حذف" : "☆ علاقه‌مندی", null);
         fav.setOnClickListener(v -> { toggleFav(c); fav.setText(c.fav ? "★ حذف" : "☆ علاقه‌مندی"); });
         chip(actions, "کپی لینک", v -> {
-            ClipboardManager clip = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            android.content.ClipboardManager clip = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
             clip.setPrimaryClip(ClipData.newPlainText(c.name, c.streams.get(0).url));
             toast("لینک کپی شد");
         });
