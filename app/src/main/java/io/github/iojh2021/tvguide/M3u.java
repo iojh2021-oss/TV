@@ -6,7 +6,7 @@ import java.util.regex.*;
 /** M3U playlist parsing. Plain Java, so it can be tested without Android. */
 final class M3u {
     static final class Entry {
-        String name = "", group = "", url = "", agent = "", referrer = "";
+        String name = "", group = "", url = "", agent = "", referrer = "", id = "";
         int height;
     }
 
@@ -26,6 +26,7 @@ final class M3u {
                 while (m.find()) {
                     String key = m.group(1).toLowerCase(Locale.ROOT);
                     if (key.equals("group-title")) e.group = m.group(2);
+                    else if (key.equals("tvg-id")) e.id = m.group(2).replaceAll("@.*", "");
                     else if (key.equals("http-user-agent") || key.equals("user-agent")) e.agent = m.group(2);
                     else if (key.equals("http-referrer")) e.referrer = m.group(2);
                 }

@@ -6,6 +6,7 @@ import android.content.*;
 import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
 import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.graphics.Insets;
 import android.net.Uri;
 import android.os.*;
@@ -17,6 +18,7 @@ import android.webkit.*;
 import android.widget.*;
 
 import androidx.media3.common.C;
+import androidx.media3.common.Format;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.common.PlaybackException;
@@ -39,7 +41,8 @@ import java.util.*;
 import java.util.concurrent.*;
 
 public class MainActivity extends Activity {
-    static final int BG = 0xff0d111a, CARD = 0xff151b28, ACCENT = 0xffe2f500, MUTED = 0xff9aa4b8;
+    static final int BG = 0xff0d111a, CARD = 0xff161d2b, ACCENT = 0xffe2f500, MUTED = 0xff9aa4b8,
+            OLIVE = 0xff2f361f, LINE = 0x26ffffff;
     static final long REFRESH_MS = 12 * 60 * 60 * 1000L, TIMEOUT_MS = 20000;
     static final String ALL = "همه", FAVS = "★ علاقه‌مندی", MINE = "لیست من", SITES = "سایت‌های پخش";
 
@@ -131,13 +134,16 @@ public class MainActivity extends Activity {
         root.addView(stage, new LinearLayout.LayoutParams(-1, dp(230)));
 
         bar = new LinearLayout(this);
-        bar.setBackgroundColor(CARD);
-        control("⛶ تمام‌صفحه", v -> setFullscreen(!fullscreen));
-        control("کیفیت", v -> chooseQuality());
-        control("اندازه", v -> nextAspect());
-        control("پنجره", v -> enterPip());
-        control("منبع بعدی", v -> nextSource());
-        root.addView(bar);
+        bar.setBackground(shape(CARD, 28, LINE));
+        bar.setPadding(dp(4), dp(6), dp(4), dp(4));
+        control("⛶", "تمام‌صفحه", v -> setFullscreen(!fullscreen));
+        control("HD", "کیفیت", v -> chooseQuality());
+        control("⤢", "اندازه", v -> nextAspect());
+        control("❐", "پنجره", v -> enterPip());
+        control("»", "منبع بعدی", v -> nextSource());
+        LinearLayout.LayoutParams barPlace = new LinearLayout.LayoutParams(-1, -2);
+        barPlace.setMargins(dp(10), dp(8), dp(10), dp(2));
+        root.addView(bar, barPlace);
 
         panel = column();
         panel.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
@@ -147,11 +153,23 @@ public class MainActivity extends Activity {
         search = new EditText(this);
         search.setHint("جستجوی کانال");
         search.setSingleLine();
+        search.setTextSize(15);
+        search.setTextColor(Color.WHITE);
+        search.setHintTextColor(MUTED);
+        search.setBackground(shape(CARD, 22, LINE));
+        search.setPadding(dp(18), dp(10), dp(18), dp(10));
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        top.setPadding(0, dp(6), 0, dp(6));
         top.addView(search, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView menu = text("⋮", 24, Color.WHITE);
+        TextView menu = text("⋮", 22, ACCENT);
+        menu.setGravity(Gravity.CENTER);
+        menu.setPadding(0, 0, 0, 0);
+        menu.setBackground(shape(CARD, 22, LINE));
+        LinearLayout.LayoutParams round = new LinearLayout.LayoutParams(dp(44), dp(44));
+        round.setMarginStart(dp(8));
         menu.setContentDescription("منو");
         menu.setOnClickListener(this::showMenu);
-        top.addView(menu);
+        top.addView(menu, round);
         panel.addView(top);
 
         filter = new Spinner(this);
@@ -162,6 +180,8 @@ public class MainActivity extends Activity {
             public void onItemSelected(AdapterView<?> p, View v, int pos, long id) { render(); }
             public void onNothingSelected(AdapterView<?> p) {}
         });
+        filter.setBackground(shape(CARD, 16, LINE));
+        filter.setPadding(dp(10), dp(4), dp(10), dp(4));
         panel.addView(filter);
         info = text("", 12, MUTED);
         panel.addView(info);
@@ -173,27 +193,44 @@ public class MainActivity extends Activity {
             public View getView(int i, View old, ViewGroup parent) {
                 LinearLayout row = (LinearLayout) old;
                 if (row == null) {
-                    row = column();
-                    row.setPadding(dp(12), dp(10), dp(12), dp(10));
+                    row = new LinearLayout(MainActivity.this);
+                    row.setGravity(Gravity.CENTER_VERTICAL);
+                    row.setPadding(dp(14), dp(8), dp(8), dp(8));
+                    LinearLayout names = column();
                     TextView a = new TextView(MainActivity.this);
                     a.setTextSize(16);
                     TextView b = new TextView(MainActivity.this);
                     b.setTextSize(12);
                     b.setTextColor(MUTED);
-                    row.addView(a);
-                    row.addView(b);
+                    names.addView(a);
+                    names.addView(b);
+                    row.addView(names, new LinearLayout.LayoutParams(0, -2, 1));
+                    row.addView(rowIcon("ⓘ", "اطلاعات کانال"));
+                    row.addView(rowIcon("☆", "علاقه‌مندی"));
                 }
-                Ch c = shown.get(i);
-                TextView a = (TextView) row.getChildAt(0);
-                a.setText((c.fav ? "★ " : "") + c.name);
+                final Ch c = shown.get(i);
+                LinearLayout names = (LinearLayout) row.getChildAt(0);
+                TextView a = (TextView) names.getChildAt(0);
+                a.setText(c.name);
                 a.setTextColor(c == current ? ACCENT : Color.WHITE);
                 String more = c.streams.size() > 1 ? " • " + c.streams.size() + " منبع" : "";
-                ((TextView) row.getChildAt(1)).setText(c.sub + (c.web ? " • سایت" : " • زنده") + more);
+                ((TextView) names.getChildAt(1)).setText(c.sub + (c.web ? " • سایت" : " • زنده") + more);
+                row.getChildAt(1).setOnClickListener(v -> showInfo(c));
+                TextView star = (TextView) row.getChildAt(2);
+                star.setText(c.fav ? "★" : "☆");
+                star.setTextColor(c.fav ? ACCENT : MUTED);
+                star.setContentDescription(c.fav ? "حذف از علاقه‌مندی" : "افزودن به علاقه‌مندی");
+                star.setOnClickListener(v -> toggleFav(c));
+                row.setBackground(c == current ? shape(OLIVE, 18, ACCENT) : shape(CARD, 18, LINE));
                 return row;
             }
         };
         ListView list = new ListView(this);
         list.setAdapter(adapter);
+        list.setDivider(null);
+        list.setDividerHeight(dp(8));
+        list.setClipToPadding(false);
+        list.setPadding(0, 0, 0, dp(10));
         list.setFastScrollEnabled(true);
         list.setOnItemClickListener((p, v, i, id) -> play(shown.get(i)));
         list.setOnItemLongClickListener((p, v, i, id) -> { toggleFav(shown.get(i)); return true; });
@@ -207,11 +244,38 @@ public class MainActivity extends Activity {
         });
     }
 
-    void control(String label, View.OnClickListener l) {
-        TextView t = text(label, 12, Color.WHITE);
+    void control(String icon, String label, View.OnClickListener l) {
+        LinearLayout item = column();
+        item.setGravity(Gravity.CENTER_HORIZONTAL);
+        item.setContentDescription(label);
+        item.setOnClickListener(l);
+        TextView i = text(icon, 15, ACCENT);
+        i.setGravity(Gravity.CENTER);
+        i.setPadding(0, 0, 0, 0);
+        i.setBackground(shape(BG, 19, LINE));
+        item.addView(i, new LinearLayout.LayoutParams(dp(38), dp(38)));
+        TextView t = text(label, 10, MUTED);
+        t.setPadding(0, dp(2), 0, 0);
+        item.addView(t);
+        bar.addView(item, new LinearLayout.LayoutParams(0, -2, 1));
+    }
+
+    GradientDrawable shape(int color, int radius, int stroke) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(color);
+        g.setCornerRadius(dp(radius));
+        g.setStroke(dp(1), stroke);
+        return g;
+    }
+
+    TextView rowIcon(String icon, String label) {
+        TextView t = text(icon, 22, MUTED);
         t.setGravity(Gravity.CENTER);
-        t.setOnClickListener(l);
-        bar.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
+        t.setPadding(0, 0, 0, 0);
+        t.setContentDescription(label);
+        t.setFocusable(false); // the row itself must stay clickable
+        t.setLayoutParams(new LinearLayout.LayoutParams(dp(44), dp(44)));
+        return t;
     }
 
     int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density); }
@@ -717,6 +781,192 @@ public class MainActivity extends Activity {
         return out.toByteArray();
     }
 
+    /* ---------- channel information ---------- */
+
+    void showInfo(Ch c) {
+        Dialog d = new Dialog(this);
+        d.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        LinearLayout box = column();
+        box.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        box.setPadding(dp(16), dp(12), dp(16), dp(16));
+        TextView title = text(c.name, 20, ACCENT);
+        box.addView(title);
+
+        LinearLayout actions = new LinearLayout(this);
+        chip(actions, "▶ پخش", v -> { d.dismiss(); play(c); });
+        TextView fav = chip(actions, c.fav ? "★ حذف" : "☆ علاقه‌مندی", null);
+        fav.setOnClickListener(v -> { toggleFav(c); fav.setText(c.fav ? "★ حذف" : "☆ علاقه‌مندی"); });
+        chip(actions, "کپی لینک", v -> {
+            ClipboardManager clip = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            clip.setPrimaryClip(ClipData.newPlainText(c.name, c.streams.get(0).url));
+            toast("لینک کپی شد");
+        });
+        box.addView(actions);
+
+        heading(box, "پخش اینترنتی");
+        fact(box, "دسته", c.section + " / " + c.sub);
+        fact(box, "نوع", c.web ? "صفحه‌ی پخش سایت" : "پخش مستقیم");
+        int n = 1;
+        for (M3u.Entry e : c.streams) {
+            String quality = e.height > 0 ? " (" + e.height + "p)" : "";
+            fact(box, "لینک " + n++ + quality, e.url);
+            if (!e.referrer.isEmpty()) fact(box, "Referrer", e.referrer);
+        }
+
+        if (c == current && playing != null && player.getVideoFormat() != null) {
+            heading(box, "اندازه‌گیری‌شده از پخش فعلی");
+            Format v = player.getVideoFormat(), a = player.getAudioFormat();
+            if (v.width > 0) fact(box, "تصویر", v.width + "×" + v.height);
+            if (v.frameRate > 0) fact(box, "فریم در ثانیه", String.format(Locale.US, "%.2f", v.frameRate));
+            if (v.codecs != null) fact(box, "کدک تصویر", v.codecs);
+            if (v.bitrate > 0) fact(box, "بیت‌ریت اعلام‌شده", (v.bitrate / 1000) + " kb/s");
+            if (a != null && a.sampleMimeType != null) fact(box, "صدا", a.sampleMimeType
+                    + (a.sampleRate > 0 ? " • " + a.sampleRate + " Hz" : "")
+                    + (a.channelCount > 0 ? " • " + a.channelCount + " ch" : ""));
+        }
+
+        heading(box, "مشخصات شبکه");
+        LinearLayout details = column();
+        TextView wait = text("در حال دریافت… (بار اول کمی طول می‌کشد)", 13, MUTED);
+        details.addView(wait);
+        box.addView(details);
+
+        heading(box, "ماهواره");
+        TextView note = text("لینک اینترنتی فرکانس ندارد. فرکانس، پلاریزاسیون و سیمبل‌ریت روز را "
+                + "در جدول KingOfSat ببینید (ماهواره‌های قابل دریافت در اروپا و خاورمیانه). "
+                + "اگر کانال پیدا نشد، روی ماهواره نیست یا نامش فرق دارد.", 12, MUTED);
+        box.addView(note);
+        LinearLayout sat = new LinearLayout(this);
+        chip(sat, "📡 فرکانس و سیمبل‌ریت", v ->
+                openSite("https://en.kingofsat.net/find.php?question=" + Uri.encode(searchName(c.name)) + "&Submit=Zap"));
+        box.addView(sat);
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(box);
+        scroll.setBackground(shape(BG, 24, LINE));
+        d.setContentView(scroll);
+        d.show();
+        Window w = d.getWindow();
+        w.setBackgroundDrawableResource(android.R.color.transparent);
+        w.setLayout(-1, (int) (getResources().getDisplayMetrics().heightPixels * 0.8));
+        w.setGravity(Gravity.BOTTOM);
+
+        String id = "";
+        for (M3u.Entry e : c.streams) if (!e.id.isEmpty()) { id = e.id; break; }
+        final String wanted = id, name = searchName(c.name);
+        new Thread(() -> {
+            ChannelInfo found = null;
+            String error = null;
+            try { found = ChannelInfo.find(getFilesDir(), wanted, name); }
+            catch (IOException | IllegalStateException e) { error = e.getMessage(); log("info " + error); }
+            final ChannelInfo f = found;
+            final String problem = error;
+            ui.post(() -> {
+                if (!d.isShowing()) return;
+                details.removeAllViews();
+                if (f == null) {
+                    details.addView(text(problem != null ? "دریافت نشد. اینترنت را بررسی کنید."
+                            : "این کانال در پایگاه iptv-org ثبت نشده است.", 13, MUTED));
+                    return;
+                }
+                fact(details, "نام رسمی", f.get("name"));
+                fact(details, "نام‌های دیگر", f.get("alt_names"));
+                fact(details, "کشور", f.get("country"));
+                fact(details, "شبکه", f.get("network"));
+                fact(details, "مالک", f.get("owners"));
+                fact(details, "موضوع", f.get("categories"));
+                fact(details, "تاریخ شروع", f.get("launched"));
+                fact(details, "تاریخ تعطیلی", f.get("closed"));
+                String site = f.get("website");
+                fact(details, "وب‌سایت", site);
+                if (site.startsWith("http")) {
+                    LinearLayout row = new LinearLayout(this);
+                    chip(row, "باز کردن وب‌سایت", v -> openSite(site));
+                    details.addView(row);
+                }
+                details.addView(text("منبع: پایگاه عمومی iptv-org"
+                        + (f.byName ? " (تطبیق فقط بر اساس نام؛ ممکن است دقیق نباشد)" : ""), 11, MUTED));
+            });
+        }).start();
+    }
+
+    static String searchName(String name) {
+        if (name.startsWith("ایران اینترنشنال")) return "Iran International";
+        if (name.startsWith("BBC فارسی")) return "BBC Persian";
+        if (name.startsWith("VOA فارسی")) return "VOA Persian";
+        return name.replaceAll("\\s*\\((YouTube|Russia|Turkiye|Iran|United States|Japan)\\)", "")
+                .replaceAll("[ⓈⓉⒼⓎ]", "").trim();
+    }
+
+    void heading(LinearLayout box, String s) {
+        TextView t = text(s, 15, ACCENT);
+        t.setPadding(dp(8), dp(16), dp(8), dp(4));
+        box.addView(t);
+    }
+
+    void fact(LinearLayout box, String label, String value) {
+        if (value.isEmpty()) return;
+        LinearLayout item = column();
+        item.setBackground(shape(CARD, 12, LINE));
+        item.setPadding(dp(12), dp(6), dp(12), dp(6));
+        TextView a = new TextView(this), b = new TextView(this);
+        a.setText(label);
+        a.setTextSize(11);
+        a.setTextColor(MUTED);
+        b.setText(value);
+        b.setTextSize(13);
+        b.setTextColor(Color.WHITE);
+        b.setTextIsSelectable(true);
+        item.addView(a);
+        item.addView(b);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
+        p.setMargins(0, dp(3), 0, dp(3));
+        box.addView(item, p);
+    }
+
+    TextView chip(LinearLayout row, String label, View.OnClickListener l) {
+        TextView t = text(label, 13, ACCENT);
+        t.setGravity(Gravity.CENTER);
+        t.setBackground(shape(OLIVE, 20, LINE));
+        t.setOnClickListener(l);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1);
+        p.setMargins(dp(3), dp(6), dp(3), dp(6));
+        row.addView(t, p);
+        return t;
+    }
+
+    /* A reference page shown inside the app; the player keeps its state underneath. */
+    @SuppressLint("SetJavaScriptEnabled")
+    void openSite(String url) {
+        Dialog d = new Dialog(this, android.R.style.Theme_Material_NoActionBar);
+        LinearLayout box = column();
+        box.setBackgroundColor(BG);
+        box.setFitsSystemWindows(true);
+        TextView close = text("✕ بستن", 15, ACCENT);
+        close.setOnClickListener(v -> d.dismiss());
+        box.addView(close);
+        WebView page = new WebView(this);
+        WebSettings s = page.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setAllowFileAccess(false);
+        s.setAllowContentAccess(false);
+        s.setUseWideViewPort(true);
+        s.setLoadWithOverviewMode(true);
+        s.setBuiltInZoomControls(true);
+        s.setDisplayZoomControls(false);
+        page.setWebViewClient(new WebViewClient() {
+            @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
+                String scheme = r.getUrl().getScheme();
+                return !"http".equals(scheme) && !"https".equals(scheme);
+            }
+        });
+        box.addView(page, new LinearLayout.LayoutParams(-1, 0, 1));
+        d.setContentView(box);
+        d.setOnDismissListener(x -> { box.removeView(page); page.destroy(); });
+        d.show();
+        page.loadUrl(url);
+    }
+
     /* ---------- menu ---------- */
 
     void showMenu(View anchor) {
@@ -821,7 +1071,7 @@ public class MainActivity extends Activity {
     }
 
     void report() {
-        String body = "TV Guide 7.1 | Android " + Build.VERSION.RELEASE + " | " + Build.MODEL
+        String body = "TV Guide 7.2 | Android " + Build.VERSION.RELEASE + " | " + Build.MODEL
                 + "\nchannels " + all.size() + "\n\n" + prefs.getString("log", "");
         TextView t = text(body, 12, Color.WHITE);
         t.setTextIsSelectable(true);
