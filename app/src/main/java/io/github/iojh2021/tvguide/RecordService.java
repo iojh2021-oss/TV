@@ -111,13 +111,14 @@ public class RecordService extends Service {
         File mp4 = new File(dir, stamp + ".mp4");
         boolean withSound = audio != null && soundError[0] == null && audio.length() > 0;
         try {
-            Remux.toMp4(video, withSound ? audio : null, mp4);
+            String kinds = Remux.toMp4(this, video, withSound ? audio : null, mp4, audio == null || withSound);
             save(folder, mp4, name + ".mp4", "video/mp4");
             video.delete();
             if (audio != null) audio.delete();
             mp4.delete();
             return "ضبط ذخیره شد: " + name + ".mp4"
-                    + (audio != null && !withSound ? " (صدا دریافت نشد)" : "");
+                    + (audio != null && !withSound ? " (صدا دریافت نشد: " + soundError[0] + ")" : "")
+                    + " [" + kinds + (audio != null ? "، صدای جدا" : "") + "]";
         } catch (IOException e) {
             // The codec does not fit in MP4: keep the broadcast data as it arrived.
             mp4.delete();
@@ -126,7 +127,7 @@ public class RecordService extends Service {
             if (withSound) save(folder, audio, name + " audio" + (fmp4 ? ".m4a" : ".aac"), fmp4 ? "audio/mp4" : "audio/aac");
             video.delete();
             if (audio != null) audio.delete();
-            return "تبدیل به MP4 نشد؛ فایل اصلی ذخیره شد: " + name + ext;
+            return "تبدیل به MP4 نشد؛ فایل اصلی ذخیره شد: " + name + ext + " (" + e.getMessage() + ")";
         }
     }
 

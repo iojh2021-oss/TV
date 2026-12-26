@@ -1357,7 +1357,7 @@ public class MainActivity extends Activity implements PlaybackService.Controls {
     }
 
     void report() {
-        String body = "TV Guide 7.5 | Android " + Build.VERSION.RELEASE + " | " + Build.MODEL
+        String body = "TV Guide 7.6 | Android " + Build.VERSION.RELEASE + " | " + Build.MODEL
                 + "\nchannels " + all.size() + "\n\n" + prefs.getString("log", "");
         TextView t = text(body, 12, Color.WHITE);
         t.setTextIsSelectable(true);
