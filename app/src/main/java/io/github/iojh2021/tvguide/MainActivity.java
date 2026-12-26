@@ -45,6 +45,8 @@ public class MainActivity extends Activity {
             OLIVE = 0xff2f361f, LINE = 0x26ffffff;
     static final long REFRESH_MS = 12 * 60 * 60 * 1000L, TIMEOUT_MS = 20000;
     static final String ALL = "همه", FAVS = "★ علاقه‌مندی", MINE = "لیست من", SITES = "سایت‌های پخش";
+    static final String NEW = "✦ تازه‌ها", YOUTUBE_SUB = "یوتیوب رسمی", SITE_SUB = "پخش از سایت";
+    static final long NEW_FOR_MS = 3 * 24 * 60 * 60 * 1000L;
 
     /* Public playlists of the iptv-org project: {cache file, section, address}. */
     static final String BASE = "https://iptv-org.github.io/iptv/";
@@ -65,7 +67,7 @@ public class MainActivity extends Activity {
         final String name, section, sub;
         final List<M3u.Entry> streams = new ArrayList<>();
         final boolean web;
-        boolean fav;
+        boolean fav, isNew;
         Ch(String name, String section, String sub, boolean web) {
             this.name = name; this.section = section; this.sub = sub; this.web = web;
         }
@@ -77,7 +79,7 @@ public class MainActivity extends Activity {
     final ExecutorService io = Executors.newSingleThreadExecutor();
     SharedPreferences prefs;
 
-    LinearLayout root, panel, bar;
+    LinearLayout root, panel, bar, stats;
     FrameLayout stage;
     PlayerView screen;
     ExoPlayer player;
@@ -186,6 +188,16 @@ public class MainActivity extends Activity {
         info = text("", 12, MUTED);
         panel.addView(info);
 
+        // Counts in one line; left to right so the total sits at the left edge.
+        stats = new LinearLayout(this);
+        HorizontalScrollView strip = new HorizontalScrollView(this);
+        strip.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+        strip.setHorizontalScrollBarEnabled(false);
+        strip.addView(stats);
+        LinearLayout.LayoutParams stripPlace = new LinearLayout.LayoutParams(-1, -2);
+        stripPlace.setMargins(0, 0, 0, dp(6));
+        panel.addView(strip, stripPlace);
+
         adapter = new BaseAdapter() {
             public int getCount() { return shown.size(); }
             public Object getItem(int i) { return shown.get(i); }
@@ -214,7 +226,7 @@ public class MainActivity extends Activity {
                 a.setText(c.name);
                 a.setTextColor(c == current ? ACCENT : Color.WHITE);
                 String more = c.streams.size() > 1 ? " • " + c.streams.size() + " منبع" : "";
-                ((TextView) names.getChildAt(1)).setText(c.sub + (c.web ? " • سایت" : " • زنده") + more);
+                ((TextView) names.getChildAt(1)).setText((c.isNew ? "✦ جدید • " : "") + c.sub + (c.web ? " • سایت" : " • زنده") + more);
                 row.getChildAt(1).setOnClickListener(v -> showInfo(c));
                 TextView star = (TextView) row.getChildAt(2);
                 star.setText(c.fav ? "★" : "☆");
@@ -745,6 +757,7 @@ public class MainActivity extends Activity {
             }
         final List<Ch> list = new ArrayList<>(map.values());
         for (Ch c : list) Collections.sort(c.streams, (a, b) -> b.height - a.height);
+        markNew(list);
         ui.post(() -> publish(list));
     }
 
@@ -752,13 +765,13 @@ public class MainActivity extends Activity {
         M3u.Entry e = new M3u.Entry();
         e.name = name + " (YouTube)";
         e.url = "https://www.youtube.com/embed/live_stream?channel=" + id;
-        put(map, e, section, "یوتیوب رسمی", false);
+        put(map, e, section, YOUTUBE_SUB, false);
     }
 
     static void site(Map<String, Ch> map, String name, String url, String section) {
         M3u.Entry e = new M3u.Entry();
         e.name = name; e.url = url;
-        put(map, e, section, "پخش از سایت", true);
+        put(map, e, section, SITE_SUB, true);
     }
 
     static void put(Map<String, Ch> map, M3u.Entry e, String section, String sub, boolean web) {
@@ -770,6 +783,72 @@ public class MainActivity extends Activity {
         c.streams.add(e);
     }
 
+    /*
+     * Remembers when each list channel was first seen ("time<TAB>section|name"). A section seen for the
+     * first time is the starting point, not news. Runs on the background thread.
+     */
+    void markNew(List<Ch> list) {
+        Map<String, Long> known = new HashMap<>();
+        Set<String> oldSections = new HashSet<>();
+        File file = new File(getFilesDir(), "known.txt");
+        if (file.exists()) {
+            try (InputStream in = new FileInputStream(file)) {
+                for (String line : new String(read(in), StandardCharsets.UTF_8).split("\n")) {
+                    int tab = line.indexOf('\t'), bar = line.indexOf('|');
+                    if (tab < 0 || bar < tab) continue;
+                    known.put(line.substring(tab + 1), Long.parseLong(line.substring(0, tab)));
+                    oldSections.add(line.substring(tab + 1, bar));
+                }
+            } catch (IOException | NumberFormatException e) { log("known " + e.getMessage()); }
+        }
+        long now = System.currentTimeMillis();
+        boolean changed = false;
+        for (Ch c : list) {
+            // Built-in entries and your own links are not "newly found".
+            if (c.section.equals(MINE) || c.sub.equals(YOUTUBE_SUB) || c.sub.equals(SITE_SUB)) continue;
+            Long first = known.get(c.key());
+            if (first == null) {
+                first = oldSections.contains(c.section) ? now : 0L;
+                known.put(c.key(), first);
+                changed = true;
+            }
+            c.isNew = first > 0 && now - first < NEW_FOR_MS;
+        }
+        if (!changed) return;
+        StringBuilder out = new StringBuilder();
+        for (Map.Entry<String, Long> e : known.entrySet())
+            out.append(e.getValue()).append('\t').append(e.getKey()).append('\n');
+        try (OutputStream o = openFileOutput("known.txt", MODE_PRIVATE)) {
+            o.write(out.toString().getBytes(StandardCharsets.UTF_8));
+        } catch (IOException e) { log("known " + e.getMessage()); }
+    }
+
+    void showCounts() {
+        Map<String, Integer> perSection = new LinkedHashMap<>();
+        int fresh = 0;
+        for (Ch c : all) {
+            Integer n = perSection.get(c.section);
+            perSection.put(c.section, n == null ? 1 : n + 1);
+            if (c.isNew) fresh++;
+        }
+        stats.removeAllViews();
+        count("کل کانال‌ها: " + all.size(), ALL, true);
+        count("✦ تازه (۳ روز): " + fresh, NEW, fresh > 0);
+        for (Map.Entry<String, Integer> e : perSection.entrySet())
+            count(e.getKey() + ": " + e.getValue(), e.getKey(), false);
+    }
+
+    /* A tap on a count shows that group. */
+    void count(String label, String section, boolean strong) {
+        TextView t = text(label, 12, strong ? ACCENT : Color.WHITE);
+        t.setPadding(dp(12), dp(6), dp(12), dp(6));
+        t.setBackground(shape(strong ? OLIVE : CARD, 16, LINE));
+        t.setOnClickListener(v -> filter.setSelection(Math.max(0, sections.getPosition(section))));
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2);
+        p.setMarginEnd(dp(6));
+        stats.addView(t, p);
+    }
+
     void publish(List<Ch> list) {
         Set<String> favs = prefs.getStringSet("fav", new HashSet<>());
         all.clear();
@@ -779,12 +858,13 @@ public class MainActivity extends Activity {
             for (M3u.Entry e : c.streams) if (favs.contains(e.url)) c.fav = true; // favourites of version 6
             if (current != null && c.key().equals(current.key()) && c.streams.size() > streamIndex) current = c;
         }
-        LinkedHashSet<String> names = new LinkedHashSet<>(Arrays.asList(ALL, FAVS));
+        LinkedHashSet<String> names = new LinkedHashSet<>(Arrays.asList(ALL, FAVS, NEW));
         for (Ch c : all) names.add(c.section);
         Object selected = filter.getSelectedItem();
         sections.clear();
         sections.addAll(names);
         filter.setSelection(Math.max(0, sections.getPosition(selected == null ? ALL : selected.toString())));
+        showCounts();
         render();
     }
 
@@ -794,7 +874,8 @@ public class MainActivity extends Activity {
         String q = search.getText().toString().trim().toLowerCase(Locale.ROOT);
         shown.clear();
         for (Ch c : all) {
-            if (section.equals(FAVS) ? !c.fav : !section.equals(ALL) && !section.equals(c.section)) continue;
+            if (section.equals(FAVS) ? !c.fav : section.equals(NEW) ? !c.isNew
+                    : !section.equals(ALL) && !section.equals(c.section)) continue;
             if (!(c.name + " " + c.sub).toLowerCase(Locale.ROOT).contains(q)) continue;
             shown.add(c);
         }
@@ -1123,7 +1204,7 @@ public class MainActivity extends Activity {
     }
 
     void report() {
-        String body = "TV Guide 7.3 | Android " + Build.VERSION.RELEASE + " | " + Build.MODEL
+        String body = "TV Guide 7.4 | Android " + Build.VERSION.RELEASE + " | " + Build.MODEL
                 + "\nchannels " + all.size() + "\n\n" + prefs.getString("log", "");
         TextView t = text(body, 12, Color.WHITE);
         t.setTextIsSelectable(true);
