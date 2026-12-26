@@ -17,6 +17,7 @@ import android.view.*;
 import android.webkit.*;
 import android.widget.*;
 
+import androidx.media3.common.AudioAttributes;
 import androidx.media3.common.C;
 import androidx.media3.common.Format;
 import androidx.media3.common.MediaItem;
@@ -40,7 +41,7 @@ import java.text.SimpleDateFormat;
 import java.util.*;
 import java.util.concurrent.*;
 
-public class MainActivity extends Activity {
+public class MainActivity extends Activity implements PlaybackService.Controls {
     static final int BG = 0xff0d111a, CARD = 0xff161d2b, ACCENT = 0xffe2f500, MUTED = 0xff9aa4b8,
             OLIVE = 0xff2f361f, LINE = 0x26ffffff;
     static final long REFRESH_MS = 12 * 60 * 60 * 1000L, TIMEOUT_MS = 20000;
@@ -95,13 +96,24 @@ public class MainActivity extends Activity {
     Ch current;
     M3u.Entry playing;
     int streamIndex, retries, aspect;
-    boolean triedHls, fullscreen, resumeOnStart;
+    boolean triedHls, fullscreen, restored, pipClosing;
     /* Read by the WebView request thread. */
     volatile boolean sniffing;
     volatile int generation;
     volatile String pageUrl = "", webAgent = "";
 
     final Runnable timeout = () -> failStream("timeout");
+
+    /* Recording button, its badge and the channel list. */
+    ListView channelList;
+    TextView recordIcon, recordLabel, recordBadge;
+    final Handler clock = new Handler(Looper.getMainLooper());
+    final Runnable tick = new Runnable() {
+        public void run() {
+            showRecording();
+            clock.postDelayed(this, 1000);
+        }
+    };
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -110,6 +122,9 @@ public class MainActivity extends Activity {
         buildPlayer();
         buildWeb();
         setContentView(root);
+        PlaybackService.controls = this;
+        if (Build.VERSION.SDK_INT >= 33) requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 2);
+        clock.post(tick);
         load(false);
     }
 
@@ -143,6 +158,9 @@ public class MainActivity extends Activity {
         control("⤢", "اندازه", v -> nextAspect());
         control("❐", "پنجره", v -> enterPip());
         control("»", "منبع بعدی", v -> nextSource());
+        LinearLayout record = control("⏺", "ضبط", v -> toggleRecord());
+        recordIcon = (TextView) record.getChildAt(0);
+        recordLabel = (TextView) record.getChildAt(1);
         LinearLayout.LayoutParams barPlace = new LinearLayout.LayoutParams(-1, -2);
         barPlace.setMargins(dp(10), dp(8), dp(10), dp(2));
         root.addView(bar, barPlace);
@@ -237,7 +255,7 @@ public class MainActivity extends Activity {
                 return row;
             }
         };
-        ListView list = new ListView(this);
+        ListView list = channelList = new ListView(this);
         list.setAdapter(adapter);
         list.setDivider(null);
         list.setDividerHeight(dp(8));
@@ -256,7 +274,7 @@ public class MainActivity extends Activity {
         });
     }
 
-    void control(String icon, String label, View.OnClickListener l) {
+    LinearLayout control(String icon, String label, View.OnClickListener l) {
         LinearLayout item = column();
         item.setGravity(Gravity.CENTER_HORIZONTAL);
         item.setContentDescription(label);
@@ -270,6 +288,7 @@ public class MainActivity extends Activity {
         t.setPadding(0, dp(2), 0, 0);
         item.addView(t);
         bar.addView(item, new LinearLayout.LayoutParams(0, -2, 1));
+        return item;
     }
 
     GradientDrawable shape(int color, int radius, int stroke) {
@@ -307,7 +326,13 @@ public class MainActivity extends Activity {
     /* ---------- native player ---------- */
 
     void buildPlayer() {
-        player = new ExoPlayer.Builder(this, new DefaultRenderersFactory(this).setEnableDecoderFallback(true)).build();
+        player = new ExoPlayer.Builder(this, new DefaultRenderersFactory(this).setEnableDecoderFallback(true))
+                .setHandleAudioBecomingNoisy(true)
+                .setWakeMode(C.WAKE_MODE_NETWORK)
+                .build();
+        // Pause for phone calls and other players.
+        player.setAudioAttributes(new AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
+                .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true);
         applyQuality();
         screen = new PlayerView(this);
         screen.setPlayer(player);
@@ -318,6 +343,10 @@ public class MainActivity extends Activity {
         status = text("یک کانال را از لیست انتخاب کنید", 13, Color.WHITE);
         status.setBackgroundColor(0x99000000);
         stage.addView(status, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
+        recordBadge = text("", 12, Color.WHITE);
+        recordBadge.setBackground(shape(0xcc9b1c1c, 12, LINE));
+        recordBadge.setVisibility(View.GONE);
+        stage.addView(recordBadge, new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.RIGHT));
 
         player.addListener(new Player.Listener() {
             @Override public void onPlaybackStateChanged(int s) {
@@ -334,6 +363,9 @@ public class MainActivity extends Activity {
                 }
             }
             @Override public void onIsPlayingChanged(boolean on) { stage.setKeepScreenOn(on); }
+            @Override public void onPlayWhenReadyChanged(boolean on, int reason) {
+                if (playing != null && current != null) PlaybackService.show(MainActivity.this, current.name, on);
+            }
             @Override public void onPlayerError(PlaybackException e) {
                 if (playing == null) return;
                 if (e.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
@@ -350,6 +382,8 @@ public class MainActivity extends Activity {
 
     void play(Ch c) {
         current = c;
+        restored = true;
+        prefs.edit().putString("last", c.key()).apply();
         streamIndex = 0;
         retries = 0;
         info.setText(c.name + " • " + c.sub);
@@ -363,7 +397,7 @@ public class MainActivity extends Activity {
 
     void stopAll() {
         generation++;
-        ui.removeCallbacksAndMessages(null);
+        ui.removeCallbacks(timeout);
         sniffing = false;
         playing = null;
         player.stop();
@@ -408,6 +442,7 @@ public class MainActivity extends Activity {
                 .createMediaSource(item.build()));
         player.prepare();
         player.setPlayWhenReady(true);
+        if (current != null) PlaybackService.show(this, current.name, true);
         ui.removeCallbacks(timeout);
         ui.postDelayed(timeout, timeoutMs());
     }
@@ -437,6 +472,7 @@ public class MainActivity extends Activity {
         } else {
             playing = null;
             player.stop();
+            PlaybackService.hide();
             say("الان پخش نشد (" + reason + "). ممکن است خاموش یا محدود به کشور دیگری باشد.");
         }
     }
@@ -613,6 +649,7 @@ public class MainActivity extends Activity {
     }
 
     void openPage(String url) {
+        PlaybackService.hide(); // web players only run while on screen
         pageUrl = url;
         screen.setVisibility(View.GONE);
         web.setVisibility(View.VISIBLE);
@@ -866,6 +903,113 @@ public class MainActivity extends Activity {
         filter.setSelection(Math.max(0, sections.getPosition(selected == null ? ALL : selected.toString())));
         showCounts();
         render();
+        restoreLast();
+    }
+
+    /* Opening the app again returns to the channel that was on. */
+    void restoreLast() {
+        if (restored) return;
+        String last = prefs.getString("last", "");
+        for (Ch c : all)
+            if (c.key().equals(last)) {
+                play(c);
+                channelList.setSelection(Math.max(0, shown.indexOf(c)));
+                return;
+            }
+    }
+
+    @Override public void toggle() {
+        if (playing == null) return;
+        if (player.getPlayWhenReady()) player.pause();
+        else {
+            player.seekToDefaultPosition();
+            player.play();
+        }
+    }
+
+    @Override public void stopPlayback() {
+        stopAll();
+        PlaybackService.hide();
+    }
+
+    /* ---------- recording ---------- */
+
+    void toggleRecord() {
+        if (RecordService.active) {
+            new AlertDialog.Builder(this).setMessage("ضبط تمام و ذخیره شود؟")
+                    .setPositiveButton("پایان ضبط", (d, w) ->
+                            startService(new Intent(this, RecordService.class).setAction(RecordService.STOP)))
+                    .setNegativeButton("ادامه", null).show();
+        } else if (playing == null || current == null) {
+            toast("ضبط فقط برای پخش مستقیم است، نه پلیر سایت یا یوتیوب");
+        } else if (prefs.getString("folder", "").isEmpty()) {
+            toast("اول پوشه‌ی ذخیره را انتخاب کنید");
+            pickFolder();
+        } else chooseRecording();
+    }
+
+    void pickFolder() {
+        startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), 3);
+    }
+
+    void chooseRecording() {
+        final M3u.Entry entry = playing;
+        final String name = current.name;
+        final String agent = entry.agent.isEmpty() ? "Mozilla/5.0 (Linux; Android) TVGuide" : entry.agent;
+        final String cookie = CookieManager.getInstance().getCookie(entry.url);
+        toast("در حال خواندن کیفیت‌ها…");
+        new Thread(() -> {
+            Map<String, String> headers = new HashMap<>();
+            headers.put("User-Agent", agent);
+            if (!entry.referrer.isEmpty()) headers.put("Referer", entry.referrer);
+            if (cookie != null) headers.put("Cookie", cookie);
+            try {
+                List<Recorder.Variant> found = new Recorder(headers).variants(entry.url);
+                ui.post(() -> {
+                    String[] labels = new String[found.size()];
+                    for (int i = 0; i < labels.length; i++) labels[i] = found.get(i).label;
+                    new AlertDialog.Builder(this).setTitle("کیفیت ضبط")
+                            .setItems(labels, (d, which) ->
+                                    chooseLength(found.get(which), name, agent, entry.referrer, cookie))
+                            .setNeutralButton("تغییر پوشه", (d, w) -> pickFolder())
+                            .setNegativeButton("لغو", null).show();
+                });
+            } catch (IOException e) {
+                log("record " + e.getMessage());
+                ui.post(() -> toast("ضبط ممکن نیست: " + e.getMessage()));
+            }
+        }).start();
+    }
+
+    void chooseLength(Recorder.Variant v, String name, String agent, String referrer, String cookie) {
+        int[] minutes = {180, 15, 30, 60, 120};
+        String[] labels = {"تا وقتی متوقف کنم (حداکثر ۳ ساعت)", "۱۵ دقیقه", "۳۰ دقیقه", "۱ ساعت", "۲ ساعت"};
+        new AlertDialog.Builder(this).setTitle("مدت ضبط").setItems(labels, (d, which) -> {
+            Intent i = new Intent(this, RecordService.class)
+                    .putExtra("url", v.url).putExtra("audio", v.audio).putExtra("name", name)
+                    .putExtra("agent", agent).putExtra("referrer", referrer).putExtra("cookie", cookie)
+                    .putExtra("minutes", minutes[which]).putExtra("folder", prefs.getString("folder", ""));
+            if (Build.VERSION.SDK_INT >= 26) startForegroundService(i);
+            else startService(i);
+        }).show();
+    }
+
+    void showRecording() {
+        boolean on = RecordService.active;
+        recordIcon.setText(on ? "⏹" : "⏺");
+        recordIcon.setTextColor(on ? 0xffff5a5a : ACCENT);
+        recordLabel.setText(on ? "پایان ضبط" : "ضبط");
+        recordBadge.setVisibility(on ? View.VISIBLE : View.GONE);
+        if (on) {
+            long sec = (System.currentTimeMillis() - RecordService.startedAt) / 1000;
+            recordBadge.setText(String.format(Locale.US, "● REC %02d:%02d:%02d", sec / 3600, sec / 60 % 60, sec % 60));
+        }
+        String done = RecordService.result;
+        if (done != null) {
+            RecordService.result = null;
+            log("record " + done);
+            Toast.makeText(this, done, Toast.LENGTH_LONG).show();
+        }
     }
 
     void render() {
@@ -1108,7 +1252,8 @@ public class MainActivity extends Activity {
         m.getMenu().add(0, 2, 1, "افزودن فایل M3U");
         m.getMenu().add(0, 3, 2, "به‌روزرسانی لیست کانال‌ها");
         m.getMenu().add(0, 4, 3, "حذف لینک‌های من");
-        m.getMenu().add(0, 5, 4, "عیب‌یابی");
+        m.getMenu().add(0, 6, 4, "پوشه‌ی ضبط");
+        m.getMenu().add(0, 5, 5, "عیب‌یابی");
         m.setOnMenuItemClickListener(item -> {
             switch (item.getItemId()) {
                 case 1: addLink(); break;
@@ -1129,6 +1274,7 @@ public class MainActivity extends Activity {
                             }).setNegativeButton("لغو", null).show();
                     break;
                 case 5: report(); break;
+                case 6: pickFolder(); break;
             }
             return true;
         });
@@ -1163,6 +1309,13 @@ public class MainActivity extends Activity {
     @Override protected void onActivityResult(int req, int res, Intent data) {
         if (res != RESULT_OK || data == null) return;
         final Uri uri = data.getData();
+        if (req == 3) { // the recording folder: keep access after restarts
+            getContentResolver().takePersistableUriPermission(uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            prefs.edit().putString("folder", uri.toString()).apply();
+            toast("پوشه‌ی ضبط ذخیره شد. دوباره «ضبط» را بزنید.");
+            return;
+        }
         io.execute(() -> {
             try (InputStream in = getContentResolver().openInputStream(uri)) {
                 byte[] bytes = read(in);
@@ -1204,7 +1357,7 @@ public class MainActivity extends Activity {
     }
 
     void report() {
-        String body = "TV Guide 7.4 | Android " + Build.VERSION.RELEASE + " | " + Build.MODEL
+        String body = "TV Guide 7.5 | Android " + Build.VERSION.RELEASE + " | " + Build.MODEL
                 + "\nchannels " + all.size() + "\n\n" + prefs.getString("log", "");
         TextView t = text(body, 12, Color.WHITE);
         t.setTextIsSelectable(true);
@@ -1246,21 +1399,21 @@ public class MainActivity extends Activity {
     @Override public void onPictureInPictureModeChanged(boolean in, Configuration c) {
         super.onPictureInPictureModeChanged(in, c);
         screen.setUseController(!in);
+        pipClosing = !in; // cleared by onResume when the window was expanded
         applyLayout(in || fullscreen);
     }
 
-    /* Back leaves full screen first. */
+    /* Back leaves full screen first, and keeps a running channel playing in the background. */
     @Override public void onBackPressed() {
         if (webFull != null) { hideWebFull(); setFullscreen(false); }
         else if (fullscreen) setFullscreen(false);
+        else if (playing != null && player.getPlayWhenReady()) moveTaskToBack(true);
         else super.onBackPressed();
     }
 
-    /* No background playback. The small window stays "started", so it keeps playing. */
+    /* Switching apps or locking the screen keeps the channel playing; closing the small window pauses it. */
     @Override protected void onStop() {
-        resumeOnStart = player.getPlayWhenReady() && playing != null;
-        ui.removeCallbacks(timeout);
-        player.pause();
+        if (pipClosing) player.pause();
         web.onPause();
         super.onStop();
     }
@@ -1268,15 +1421,18 @@ public class MainActivity extends Activity {
     @Override protected void onStart() {
         super.onStart();
         web.onResume();
-        if (resumeOnStart) {
-            resumeOnStart = false;
-            player.seekToDefaultPosition();
-            player.play();
-        }
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        pipClosing = false;
     }
 
     @Override protected void onDestroy() {
         ui.removeCallbacksAndMessages(null);
+        clock.removeCallbacksAndMessages(null);
+        PlaybackService.hide();
+        PlaybackService.controls = null;
         io.shutdownNow();
         player.release();
         web.destroy();
