@@ -296,6 +296,7 @@ public class MainActivity extends Activity {
 
     void buildPlayer() {
         player = new ExoPlayer.Builder(this, new DefaultRenderersFactory(this).setEnableDecoderFallback(true)).build();
+        applyQuality();
         screen = new PlayerView(this);
         screen.setPlayer(player);
         screen.setShowNextButton(false);
@@ -315,7 +316,7 @@ public class MainActivity extends Activity {
                     if (current != null) log("OK " + current.name);
                 } else if (s == Player.STATE_BUFFERING && playing != null) {
                     ui.removeCallbacks(timeout);
-                    ui.postDelayed(timeout, TIMEOUT_MS);
+                    ui.postDelayed(timeout, timeoutMs());
                 } else if (s == Player.STATE_ENDED && playing != null) {
                     failStream("ended");
                 }
@@ -342,6 +343,7 @@ public class MainActivity extends Activity {
         info.setText(c.name + " • " + c.sub);
         log("PLAY " + c.name);
         stopAll();
+        orderByQuality(c);
         adapter.notifyDataSetChanged();
         if (c.web) openPage(c.streams.get(0).url);
         else playStream(c.streams.get(0));
@@ -395,7 +397,7 @@ public class MainActivity extends Activity {
         player.prepare();
         player.setPlayWhenReady(true);
         ui.removeCallbacks(timeout);
-        ui.postDelayed(timeout, TIMEOUT_MS);
+        ui.postDelayed(timeout, timeoutMs());
     }
 
     /* Next mirror, then one more round, then give up with a clear message. */
@@ -437,12 +439,62 @@ public class MainActivity extends Activity {
         playStream(s);
     }
 
+    /* One quality limit for all channels, for weak internet or VPN. */
+    static final String[] QUALITY_NAMES = {"خودکار (پیشنهادی)", "خیلی کم‌مصرف (پایین‌ترین)", "کم (تا 360p)",
+            "متوسط (تا 480p)", "خوب (تا 720p)", "بالا (تا 1080p)"};
+    static final int[] QUALITY_HEIGHT = {0, 144, 360, 480, 720, 1080};
+    static final int[] QUALITY_BITRATE = {0, 400_000, 900_000, 1_600_000, 3_500_000, 8_000_000};
+
+    int quality() {
+        int q = prefs.getInt("quality", 0);
+        return q >= 0 && q < QUALITY_HEIGHT.length ? q : 0;
+    }
+
+    long timeoutMs() { return quality() == 0 ? TIMEOUT_MS : TIMEOUT_MS + 15000; }
+
+    /* If a stream has nothing within the limit, the player still plays what there is. */
+    void applyQuality() {
+        int q = quality();
+        player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
+                .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+                .setMaxVideoSize(Integer.MAX_VALUE, q == 0 ? Integer.MAX_VALUE : QUALITY_HEIGHT[q])
+                .setMaxVideoBitrate(q == 0 ? Integer.MAX_VALUE : QUALITY_BITRATE[q])
+                .setForceLowestBitrate(q == 1)
+                .build());
+    }
+
+    /* Among several sources, try first the one that suits the limit. */
+    void orderByQuality(Ch c) {
+        final int q = quality(), max = QUALITY_HEIGHT[q];
+        Collections.sort(c.streams, (a, b) -> {
+            if (q == 0) return b.height - a.height;
+            int ra = rank(a.height, max), rb = rank(b.height, max);
+            if (ra != rb) return ra - rb;
+            if (q == 1 || ra == 2) return a.height - b.height;
+            return b.height - a.height;
+        });
+    }
+
+    /* 0: within the limit, 1: unknown, 2: above it. */
+    static int rank(int height, int max) { return height == 0 ? 1 : height <= max ? 0 : 2; }
+
     void chooseQuality() {
-        if (playing == null || !player.getCurrentTracks().containsType(C.TRACK_TYPE_VIDEO)) {
-            toast("برای این پخش، انتخاب کیفیت در دسترس نیست");
-            return;
-        }
-        new TrackSelectionDialogBuilder(this, "کیفیت تصویر", player, C.TRACK_TYPE_VIDEO).build().show();
+        AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle("کیفیت پخش همه کانال‌ها")
+                .setSingleChoiceItems(QUALITY_NAMES, quality(), (d, which) -> {
+                    d.dismiss();
+                    prefs.edit().putInt("quality", which).apply();
+                    applyQuality();
+                    toast(QUALITY_NAMES[which]);
+                    if (current != null && !current.web) play(current);
+                })
+                .setNegativeButton("بستن", null);
+        int choices = 0;
+        for (androidx.media3.common.Tracks.Group g : player.getCurrentTracks().getGroups())
+            if (g.getType() == C.TRACK_TYPE_VIDEO) choices += g.length;
+        if (playing != null && choices > 1)
+            b.setNeutralButton("کیفیت‌های همین پخش", (d, w) ->
+                    new TrackSelectionDialogBuilder(this, "کیفیت تصویر", player, C.TRACK_TYPE_VIDEO).build().show());
+        b.show();
     }
 
     void nextAspect() {
@@ -1071,7 +1123,7 @@ public class MainActivity extends Activity {
     }
 
     void report() {
-        String body = "TV Guide 7.2 | Android " + Build.VERSION.RELEASE + " | " + Build.MODEL
+        String body = "TV Guide 7.3 | Android " + Build.VERSION.RELEASE + " | " + Build.MODEL
                 + "\nchannels " + all.size() + "\n\n" + prefs.getString("log", "");
         TextView t = text(body, 12, Color.WHITE);
         t.setTextIsSelectable(true);

@@ -7,8 +7,8 @@ android {
         applicationId "io.github.iojh2021.tvguide"
         minSdk 24
         targetSdk 35
-        versionCode 10
-        versionName "7.2"
+        versionCode 11
+        versionName "7.3"
     }
     // A fixed key, so each new build installs over the previous one and keeps favourites.
     // The private key comes from GitHub secrets. Without them the key in the repository is used.
